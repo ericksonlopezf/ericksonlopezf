@@ -1,0 +1,55 @@
+name: Update NuGet Stats
+
+on:
+  schedule:
+    - cron: '0 0 * * *' # Run daily at midnight
+  workflow_dispatch: # Allow manual trigger
+
+jobs:
+  update-stats:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Fetch and calculate total NuGet downloads
+        run: |
+          # Fetch all packages by owner and extract the sum of totalDownloads
+          OWNER_QUERY="ericksonlopezf"
+          
+          # Sum totalDownloads across active published packages (excluding decommissioned shims)
+          RESPONSE=$(curl -s "https://azuresearch-usnc.nuget.org/query?q=owner:$OWNER_QUERY&take=1000")
+          TOTAL=$(echo "$RESPONSE" | jq '[.data[] | select(.id != "EricksonLopez.Mediator.Polly" and .id != "EricksonLopez.Outbox.Inbox" and .id != "EricksonLopez.Outbox.Inbox.AspNetCore" and .id != "EricksonLopez.Outbox.Inbox.Events") | .totalDownloads] | add')
+          
+          if [ "$TOTAL" == "null" ] || [ -z "$TOTAL" ]; then
+            TOTAL=0
+          fi
+          
+          # Format the number (e.g. 2280 -> 2.2k)
+          if [ $TOTAL -ge 1000 ]; then
+            FORMATTED=$(echo "scale=1; $TOTAL / 1000" | bc | sed 's/\.0$//')k
+          else
+            FORMATTED=$TOTAL
+          fi
+          
+          echo "Total Downloads: $TOTAL ($FORMATTED)"
+          
+          # Generate the JSON file for Shields.io Endpoint
+          cat <<EOF > .github/nuget-stats.json
+          {
+            "schemaVersion": 1,
+            "label": "NuGet Downloads",
+            "message": "${FORMATTED}",
+            "color": "004880",
+            "namedLogo": "nuget"
+          }
+          EOF
+
+      - name: Commit and push changes
+        run: |
+          git config --global user.name 'github-actions[bot]'
+          git config --global user.email 'github-actions[bot]@users.noreply.github.com'
+          git add .github/nuget-stats.json
+          git diff --quiet && git diff --staged --quiet || (git commit -m "chore: update nuget stats" && git push)
